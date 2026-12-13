@@ -276,7 +276,7 @@ fn app_with_push_config(pool: SqlitePool, push_config: push::Config) -> Router {
             post(admin_promote_waitlist_user),
         )
         .route("/admin/slots/generate", post(admin_generate_slots))
-        .route("/admin/api/stats/streaks", get(admin_streaks))
+        .route("/api/stats/streaks", get(streaks))
         .route("/users", get(users_fragment))
         .route("/users/select", post(select_user))
         .route("/users/logout", post(logout))
@@ -340,15 +340,27 @@ fn app_with_push_config(pool: SqlitePool, push_config: push::Config) -> Router {
         .layer(TraceLayer::new_for_http())
 }
 
-async fn admin_streaks(
+async fn streaks(
     State(pool): State<SqlitePool>,
     headers: HeaderMap,
 ) -> Result<Json<Vec<stats::StreakEntry>>, AppError> {
-    current_user_from_headers(&pool, &headers)
-        .await?
-        .filter(|user| user.is_admin)
-        .ok_or(AppError::Forbidden(Problem::AdminRequired))?;
+    let expected = std::env::var("STATS_API_TOKEN")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .ok_or(AppError::Forbidden(Problem::AdminNotConfigured))?;
+    if !has_bearer_token(&headers, &expected) {
+        return Err(AppError::Forbidden(Problem::AdminRequired));
+    }
     Ok(Json(stats::top_streaks(&pool).await?))
+}
+
+fn has_bearer_token(headers: &HeaderMap, expected: &str) -> bool {
+    let token = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .unwrap_or_default();
+    bool::from(expected.as_bytes().ct_eq(token.as_bytes()))
 }
 
 async fn admin_edit_game_page(
@@ -1192,4 +1204,23 @@ fn identity_cookie(value: &str, max_age: u32) -> Result<HeaderValue, AppError> {
 
 fn secure_cookies() -> bool {
     std::env::var("COOKIE_SECURE").as_deref() == Ok("true")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_bearer_token;
+    use axum::http::{HeaderMap, HeaderValue, header};
+
+    #[test]
+    fn bearer_token_must_match_exactly() {
+        let with = |value: &'static str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::AUTHORIZATION, HeaderValue::from_static(value));
+            headers
+        };
+        assert!(has_bearer_token(&with("Bearer secret"), "secret"));
+        assert!(!has_bearer_token(&with("Bearer wrong"), "secret"));
+        assert!(!has_bearer_token(&with("secret"), "secret"));
+        assert!(!has_bearer_token(&HeaderMap::new(), "secret"));
+    }
 }

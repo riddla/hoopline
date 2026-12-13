@@ -2247,37 +2247,17 @@ async fn logged_out_or_deleted_cookie_cannot_act_on_a_remembered_page() {
 }
 
 #[tokio::test]
-async fn streak_stats_are_admin_only_and_count_consecutive_past_slots() {
-    let pool = test_pool().await;
-    sqlx::query("DELETE FROM bookings")
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("UPDATE slots SET datetime = CASE id WHEN 1 THEN '2020-01-01T19:00:00Z' WHEN 2 THEN '2020-01-02T19:00:00Z' ELSE '2099-01-08T19:00:00Z' END")
-        .execute(&pool).await.unwrap();
-    // User 1 attended both past slots. User 2 only the first. User 3 waited.
-    sqlx::query("INSERT INTO bookings (slot_id, user_id, position, is_waitlist) VALUES (1,1,1,0),(2,1,1,0),(1,2,2,0),(2,3,2,1)")
-        .execute(&pool).await.unwrap();
-    let app = app_with_pool(pool);
-    let get = |cookie: &'static str| {
-        Request::builder()
-            .uri("/admin/api/stats/streaks")
-            .header(header::COOKIE, cookie)
-            .body(Body::empty())
-            .unwrap()
-    };
-
-    let denied = app.clone().oneshot(get("user_id=2")).await.unwrap();
-    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
-
+async fn streak_stats_are_closed_without_a_configured_token() {
+    let app = app_with_pool(test_pool().await);
     let response = app
-        .oneshot(get("user_id=1; admin_session=test-session"))
+        .oneshot(
+            Request::builder()
+                .uri("/api/stats/streaks")
+                .header(header::AUTHORIZATION, "Bearer anything")
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
         .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let json: serde_json::Value =
-        serde_json::from_str(&response_body_string(response).await).unwrap();
-    assert_eq!(json.as_array().unwrap().len(), 1);
-    assert_eq!(json[0]["user_id"], 1);
-    assert_eq!(json[0]["streak"], 2);
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }

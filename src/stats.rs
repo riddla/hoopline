@@ -85,7 +85,7 @@ fn rank(attendance: &[(i64, i64, String)], limit: usize) -> Vec<StreakEntry> {
 
 #[cfg(test)]
 mod tests {
-    use super::rank;
+    use super::{rank, top_streaks};
 
     fn row(slot: i64, user: i64, name: &str) -> (i64, i64, String) {
         (slot, user, name.to_owned())
@@ -120,5 +120,26 @@ mod tests {
         let result = rank(&attendance, 2);
         let names: Vec<_> = result.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["Alex", "Ben"]);
+    }
+
+    #[tokio::test]
+    async fn top_streaks_counts_past_confirmed_bookings_only() {
+        let pool = crate::db::init_pool("sqlite::memory:").await.unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO users (id, name) VALUES (1, 'Alex'), (2, 'Ben'), (3, 'Chris');
+             INSERT INTO slots (id, datetime, venue) VALUES
+                (101, '2020-01-01T19:00:00Z', 'V'),
+                (102, '2020-01-02T19:00:00Z', 'V'),
+                (103, '2099-01-01T19:00:00Z', 'V');
+             INSERT INTO bookings (slot_id, user_id, position, is_waitlist) VALUES
+                (101, 1, 1, 0), (102, 1, 1, 0), (101, 2, 2, 0),
+                (102, 3, 2, 1), (103, 2, 1, 0);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let result = top_streaks(&pool).await.unwrap();
+        let summary: Vec<_> = result.iter().map(|e| (e.name.as_str(), e.streak)).collect();
+        assert_eq!(summary, [("Alex", 2)]);
     }
 }
