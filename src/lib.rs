@@ -9,6 +9,7 @@ pub mod models;
 mod push;
 mod rate_limit;
 pub mod scheduling;
+mod stats;
 mod themes;
 
 use crate::{
@@ -23,7 +24,7 @@ use crate::{
 };
 use askama::Template;
 use axum::{
-    Extension, Form, Router,
+    Extension, Form, Json, Router,
     body::Bytes,
     extract::{DefaultBodyLimit, Path, Query, State},
     http::{HeaderMap, HeaderName, HeaderValue, header},
@@ -234,6 +235,7 @@ pub fn app_with_pool(pool: SqlitePool) -> Router {
     app_with_push_config(pool, push::Config::default())
 }
 
+#[allow(clippy::too_many_lines)]
 fn app_with_push_config(pool: SqlitePool, push_config: push::Config) -> Router {
     Router::new()
         .route("/", get(index))
@@ -274,6 +276,7 @@ fn app_with_push_config(pool: SqlitePool, push_config: push::Config) -> Router {
             post(admin_promote_waitlist_user),
         )
         .route("/admin/slots/generate", post(admin_generate_slots))
+        .route("/admin/api/stats/streaks", get(admin_streaks))
         .route("/users", get(users_fragment))
         .route("/users/select", post(select_user))
         .route("/users/logout", post(logout))
@@ -335,6 +338,17 @@ fn app_with_push_config(pool: SqlitePool, push_config: push::Config) -> Router {
             },
         ))
         .layer(TraceLayer::new_for_http())
+}
+
+async fn admin_streaks(
+    State(pool): State<SqlitePool>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<stats::StreakEntry>>, AppError> {
+    current_user_from_headers(&pool, &headers)
+        .await?
+        .filter(|user| user.is_admin)
+        .ok_or(AppError::Forbidden(Problem::AdminRequired))?;
+    Ok(Json(stats::top_streaks(&pool).await?))
 }
 
 async fn admin_edit_game_page(
