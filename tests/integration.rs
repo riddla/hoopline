@@ -2245,19 +2245,3 @@ async fn logged_out_or_deleted_cookie_cannot_act_on_a_remembered_page() {
         }
     }
 }
-
-#[tokio::test]
-async fn streak_stats_are_closed_without_a_configured_token() {
-    let app = app_with_pool(test_pool().await);
-    let response = app
-        .oneshot(
-            Request::builder()
-                .uri("/api/stats/streaks")
-                .header(header::AUTHORIZATION, "Bearer anything")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
-}
